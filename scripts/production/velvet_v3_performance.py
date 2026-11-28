@@ -105,12 +105,12 @@ def assemble(items,clips,out,run,probe):
             for k in range(i,j+1):
                 n=k-i;args+=["-i",str(Path(clips[k]).resolve())]
                 d=durations[k]
-                graph += [f"[{n}:v]fps=25,format=yuv420p,setsar=1,settb=AVTB,trim=duration={d},setpts=PTS-STARTPTS[v{n}]",
+                graph += [f"[{n}:v]format=yuv420p,setsar=1,trim=duration={d},setpts=PTS-STARTPTS,fps=25[v{n}]",
                           f"[{n}:a]aresample=48000,aformat=channel_layouts=stereo,apad,atrim=duration={d},asetpts=N/SR/TB[a{n}]"]
             v,a="v0","a0";total=durations[i]
             for k in range(i+1,j+1):
                 n=k-i;f=fades[k-1];offset=total-f
-                graph += [f"[{v}][v{n}]xfade=transition=fade:duration={f}:offset={offset}[vx{n}]",
+                graph += [f"[{v}][v{n}]xfade=transition=fade:duration={f}:offset={offset},format=yuv420p,fps=25[vx{n}]",
                           f"[{a}][a{n}]acrossfade=d={f}:c1=tri:c2=tri[ax{n}]"]
                 v,a=f"vx{n}",f"ax{n}";total+=durations[k]-f
             dest=td/f"fade-{i:04}.mp4"
