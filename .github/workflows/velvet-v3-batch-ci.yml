@@ -21,3 +21,4 @@ jobs:
       - run: python -m pip install Pillow
       - run: python scripts/production/velvet_v3_ledger.py selftest
       - run: python scripts/production/velvet_v3_batch_test.py
+      - run: python scripts/production/velvet_v3_performance_test.py
