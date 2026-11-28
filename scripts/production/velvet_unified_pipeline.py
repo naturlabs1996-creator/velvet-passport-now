@@ -16,6 +16,7 @@ from pathlib import Path
 
 # Import the ONE geometry contract, rather than implementing a second layout.
 from velvet_gabarit_maitre import fit_geometry
+import velvet_v3_performance as performance
 
 W,H,FPS=1920,1080,25
 BAND=220
@@ -182,7 +183,7 @@ def filters(shot, temp):
  return geom
 
 
-def make_clip(shot,root,clip,cache,quality='qa'):
+def _make_clip_legacy(shot,root,clip,cache,quality='qa'):
  duration=float(shot['duration']);src=safe_path(root,shot['source']);audio=shot.get('audio',{})
  fingerprint={'engine':'VP-UNIFIED-V2.1','kind':shot['kind'],'source_sha':shot['sha256'],'duration':duration,
   'source_in':shot.get('source_in',0),'spoken':shot.get('spoken'),'captions':shot.get('captions',[]),
@@ -216,7 +217,7 @@ def make_clip(shot,root,clip,cache,quality='qa'):
    af=f'[{n}:a]atrim=duration={duration},asetpts=N/SR/TB[a]'
   fc=f'[0:v]{vf},trim=duration={duration},setpts=PTS-STARTPTS[v];'+af
   command+=['-filter_complex',fc,'-map','[v]','-map','[a]','-t',str(duration),
-      '-r',str(FPS),'-c:v','libx264','-preset','veryfast','-crf','24','-pix_fmt','yuv420p',
+      '-r',str(FPS),*(performance.video_args() if os.getenv('VELVET_V3_PRIVATE_QA')=='1' and quality=='qa' else ['-c:v','libx264','-preset','veryfast','-crf','24']),'-pix_fmt','yuv420p',
       '-c:a','aac','-b:a','160k','-ar','48000','-ac','2','-movflags','+faststart',str(tmp/'render.mp4')]
   run(command)
   q=probe(tmp/'render.mp4');a={x['codec_type'] for x in q['streams']}
@@ -225,6 +226,28 @@ def make_clip(shot,root,clip,cache,quality='qa'):
   shutil.copy2(tmp/'render.mp4',cached)
  shutil.copy2(cached,clip)
  return False
+
+
+def make_clip(shot,root,clip,cache,quality='qa'):
+ if os.getenv('VELVET_V3_PRIVATE_QA')!='1' or quality!='qa':
+  return _make_clip_legacy(shot,root,clip,cache,quality)
+ audio=dict(shot.get('audio',{}));audio.pop('path',None)
+ fingerprint={'engine':sha(__file__),'geometry':sha(Path(__file__).with_name('velvet_gabarit_maitre.py')),
+  'environment':performance.environment_key(),'kind':shot['kind'],'source_sha':shot['sha256'],
+  'duration':shot['duration'],'source_in':shot.get('source_in',0),'spoken':shot.get('spoken'),
+  'captions':shot.get('captions',[]),'audio':audio,'quality':quality}
+ key=hashlib.sha256(json.dumps(fingerprint,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
+ cached=cache/(key+'.mp4')
+ with performance.cache_lock(cache,key):
+  if performance.valid_cache(cached):
+   clip.parent.mkdir(parents=True,exist_ok=True)
+   shutil.copy2(cached,clip)
+   return True
+  # Private staging avoids the old cache's size-only acceptance rule.
+  with tempfile.TemporaryDirectory(prefix='vpv3clip_',dir=cache) as td:
+   _make_clip_legacy(shot,root,clip,Path(td),quality)
+   performance.publish_cache(clip,cached)
+  return False
 
 
 def concat_with_transitions(items, clips, out):
@@ -272,6 +295,7 @@ def main():
  p.add_argument('--workers',type=int,default=2)
  p.add_argument('--cache',type=Path,default=Path('.cache/velvet'))
  a=p.parse_args()
+ if a.final and os.getenv('VELVET_V3_PRIVATE_QA')=='1':p.error('Experimental V3 optimization is private QA only')
  manifest=json.loads(a.manifest.read_text(encoding='utf-8'));root=(a.root or a.manifest.parent).resolve()
  # STOP04's former per-clip encode+join pipeline caused narrative/visual drift.
  # Fail closed: never generate another STOP04 MP4 by stitching existing segments.
@@ -313,15 +337,18 @@ def main():
   print(json.dumps({'status':'EXPORT_FINAL_REFUSED' if a.final else 'QA_RENDER_BLOCKED','blocking':relevant or report['issues']},ensure_ascii=False,indent=2));return 2
  # Make individual verified clips; deterministic content-hash cache across routes.
  clipdir=a.out/'segments';clipdir.mkdir(exist_ok=True)
+ optimized=os.getenv('VELVET_V3_PRIVATE_QA')=='1' and not a.final
+ if optimized:performance.encoder()
  hits=0;start=time.monotonic();paths=[clipdir/f'{i:04}_{shot["id"]}.mp4' for i,shot in enumerate(items)]
  with ThreadPoolExecutor(max_workers=min(4,max(1,a.workers))) as pool:
   futures={pool.submit(make_clip,shot,root,paths[i],a.cache,'final' if a.final else 'qa'):i for i,shot in enumerate(items)}
   for fut in as_completed(futures):hits+=int(fut.result())
  dest=a.out/((manifest['route_id']+'_'+(a.scope or 'FULL'))+('_FINAL.mp4' if a.final else '_PRIVATE_QA.mp4'))
- concat_with_transitions(items,paths,dest)
+ assembly=performance.assemble(items,paths,dest,run,probe) if optimized else concat_with_transitions(items,paths,dest)
  result={'status':'FINAL_RENDER_NEEDS_VISUAL_QA' if a.final else 'PRIVATE_QA_NOT_RELEASE',
     'route_id':manifest['route_id'],'scene':a.scope or 'all','video':str(dest),'clips':len(paths),
     'cache_hits':hits,'elapsed_seconds':round(time.monotonic()-start,2),'rights_checked':bool(a.final),
+    'encoder':performance.encoder() if optimized else 'libx264','assembly_stats':assembly if optimized else None,
     'subtitle_alignment_human_checked':bool(a.final),'no_rejected_MP4_used':True}
  (a.out/'render_receipt.json').write_text(json.dumps(result,indent=2),encoding='utf-8')
  print(json.dumps(result,ensure_ascii=False,indent=2));return 0
