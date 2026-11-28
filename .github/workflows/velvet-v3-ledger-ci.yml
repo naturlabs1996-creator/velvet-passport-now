@@ -1,0 +1,20 @@
+name: Velvet V3 ledger tests
+on:
+  push:
+    branches: [production-v3-ultra-performance]
+    paths:
+      - scripts/production/velvet_v3_ledger.py
+      - .github/workflows/velvet-v3-ledger-ci.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ledger:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python scripts/production/velvet_v3_ledger.py selftest
