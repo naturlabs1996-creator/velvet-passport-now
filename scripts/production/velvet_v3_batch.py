@@ -24,7 +24,7 @@ def within(root, name):
         raise ValueError("Invalid source path: " + str(name))
     return path
 
-def prepare(entry):
+def prepare(entry, accelerator="auto"):
     root = Path(entry["root"]).resolve(strict=True)
     manifest = Path(entry["manifest"]).resolve(strict=True)
     language = entry["language"]
@@ -35,21 +35,21 @@ def prepare(entry):
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,100}", route):
         raise ValueError("Unsafe route identifier")
     # Paris 05 remains on its independently controlled production path.
-    if re.search(r"PAR(?:IS)?-?0?5(?:-|$)|STOP04", route, re.I):
+    if re.search(r"PAR(?:IS)?(?:-NOW)?-?0?5(?:-|$)|STOP04", route, re.I):
         raise ValueError("Protected pilot: use its existing approved workflow")
     report = v2.inspect(data, root, final=False)
     # Reject technical anomalies before a worker starts. Draft captions are not approval.
     if report["issues"] or report["warnings"]:
         raise ValueError("Preflight: " + "; ".join(report["issues"] + report["warnings"]))
     files = {manifest, HERE / "velvet_unified_pipeline.py", HERE / "velvet_gabarit_maitre.py",
-             HERE / "velvet_v3_ledger.py", Path(__file__).resolve()}
+             HERE / "velvet_v3_ledger.py", HERE / "velvet_v3_performance.py", Path(__file__).resolve()}
     for _, shot in v2.entries(data):
         files.add(within(root, shot["source"]))
         audio = shot.get("audio", {})
         if audio.get("mode") == "voice":
             files.add(within(root, audio["path"]))
     spec = {"route": route, "stage": "private_qa_v2_adapter", "language": language,
-            "engine_version": "v3-batch-alpha-1", "root": str(root), "manifest": str(manifest),
+            "engine_version": "v3-batch-alpha-2", "accelerator": accelerator, "root": str(root), "manifest": str(manifest),
             "inputs": [artifact(p) for p in sorted(files)]}
     return spec
 
@@ -75,15 +75,16 @@ def run_job(spec, db, work, plan_workers):
             return {"job": jid, "route": spec["route"], "language": spec["language"],
                     "status": claim["status"], "elapsed_seconds": round(time.monotonic()-start, 3)}
         token = claim["token"]
-        # Each attempt has its own immutable directory; no shared writable render cache.
+        # Each attempt has its own output directory; the plan cache is locked and content-addressed.
         dest = work / jid / token
         dest.mkdir(parents=True, exist_ok=False)
         cmd = [sys.executable, str(HERE/"velvet_unified_pipeline.py"), "render",
                "--manifest", spec["manifest"], "--root", spec["root"], "--out", str(dest),
-               "--cache", str(dest/"cache"), "--language", spec["language"],
+               "--cache", str(work/"verified_plan_cache"), "--language", spec["language"],
                "--workers", str(plan_workers)]
         with (dest/"worker.log").open("wb") as log:
-            subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT, check=True)
+            subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT, check=True,
+                           env=dict(os.environ, VELVET_V3_PRIVATE_QA="1", VELVET_ACCELERATOR=spec["accelerator"]))
         receipt_path = dest/"render_receipt.json"
         receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
         if receipt.get("status") != "PRIVATE_QA_NOT_RELEASE" or receipt.get("route_id") != spec["route"]:
@@ -94,7 +95,8 @@ def run_job(spec, db, work, plan_workers):
         check_video(video)
         ledger.complete(jid, token, [video, receipt_path, dest/"quality_report.json"])
         return {"job": jid, "route": spec["route"], "language": spec["language"],
-                "status": "PRIVATE_QA_DONE", "elapsed_seconds": round(time.monotonic()-start, 3)}
+                "status": "PRIVATE_QA_DONE", "encoder": receipt.get("encoder"),
+                "cache_hits": receipt.get("cache_hits"), "assembly_stats": receipt.get("assembly_stats"), "elapsed_seconds": round(time.monotonic()-start, 3)}
     except Exception as exc:
         if token:
             ledger.fail(jid, token, str(exc))
@@ -103,12 +105,12 @@ def run_job(spec, db, work, plan_workers):
     finally:
         ledger.close()
 
-def run_batch(entries, work, db, workers, plan_workers):
+def run_batch(entries, work, db, workers, plan_workers, accelerator="auto"):
     start = time.monotonic()
     results, specs = [], {}
     for entry in entries:
         try:
-            spec = prepare(entry)
+            spec = prepare(entry, accelerator)
             specs[digest(spec)] = spec
         except Exception as exc:
             results.append({"manifest": entry.get("manifest"), "language": entry.get("language"),
@@ -133,6 +135,7 @@ def main():
     p.add_argument("--work", type=Path, required=True)
     p.add_argument("--workers", type=int, default=2)
     p.add_argument("--plan-workers", type=int, default=1)
+    p.add_argument("--accelerator", choices=["auto","cpu","gpu"], default="auto")
     a = p.parse_args()
     if not 1 <= a.workers <= 8 or not 1 <= a.plan_workers <= 4:
         p.error("Resource limits: 1-8 jobs and 1-4 plan workers")
@@ -143,7 +146,7 @@ def main():
     entries = json.loads(a.batch.read_text(encoding="utf-8"))["routes"]
     db = work/"production.sqlite"
     init = Ledger(db); init.close()
-    result = run_batch(entries, work, db, a.workers, a.plan_workers)
+    result = run_batch(entries, work, db, a.workers, a.plan_workers, a.accelerator)
     print(canonical(result))
     return 2 if any(r["status"] not in ("PRIVATE_QA_DONE", "REUSED") for r in result["results"]) else 0
 
