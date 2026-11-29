@@ -17,7 +17,9 @@ class ResourceTests(unittest.TestCase):
         self.assertEqual(capacity(Resources(16,32000,(),50000),"gpu"),0)
     def test_calibration_measured_not_maximum(self):
         r=Resources(16,32000,(),50000)
-        def fake(m,n,total,w):return {"mode":m,"workers":n,"jobs_per_second":{1:1,2:2,4:2.02,8:1.8}[n]}
+        def fake(m,n,total,w):
+            self.assertEqual(total,8)
+            return {"mode":m,"workers":n,"seconds":total/{1:1,2:2,4:2.02,8:1.8}[n]}
         result=calibrate(Path("."),measure=fake,detect=lambda _:r)
         self.assertEqual(result["selected"]["workers"],2)
         self.assertEqual(candidates(3),[1,2,3])
@@ -25,7 +27,7 @@ class ResourceTests(unittest.TestCase):
         r=Resources(8,32000,(16000,),50000)
         def fake(m,n,total,w):
             if m=="gpu":raise RuntimeError("NVENC unavailable")
-            return {"mode":m,"workers":n,"jobs_per_second":n}
+            return {"mode":m,"workers":n,"seconds":total/n}
         report=calibrate(Path("."),measure=fake,detect=lambda _:r)
         self.assertEqual(report["selected"]["mode"],"cpu")
         self.assertTrue(any("error" in row for row in report["trials"]))
