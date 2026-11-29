@@ -119,6 +119,33 @@ def run_batch(entries, work, db, workers, plan_workers, accelerator="auto", max_
                             "status": "PREFLIGHT_BLOCKED", "reason": str(exc)})
     resource_report = None
     if workers is None and specs:
+        # Reuse verified finished work before calibration, independent of the
+        # current machine's selected backend. Never change an existing job's
+        # backend merely to bypass a failure or an in-flight claim.
+        state = Ledger(db)
+        try:
+            known = {j["id"]:j["status"] for j in state.status()}
+            pending = {}
+            for key,spec in specs.items():
+                modes = ("cpu","gpu","auto") if accelerator=="auto" else (accelerator,)
+                previous = [(dict(spec,accelerator=m),known.get(digest(dict(spec,accelerator=m)))) for m in modes]
+                done = next((p for p,status in previous if status=="DONE"),None)
+                if done:
+                    jid=digest(done)
+                    claim=state.claim(jid)
+                    results.append({"job":jid,"route":spec["route"],"language":spec["language"],"status":claim["status"]})
+                    continue
+                existing = next(((p,status) for p,status in previous if status in ("RUNNING","FAILED","BLOCKED")),None)
+                if existing:
+                    p,status=existing
+                    results.append({"job":digest(p),"route":spec["route"],"language":spec["language"],"status":status,
+                                    "reason":"Existing job retained; explicit recovery required if failed or blocked"})
+                    continue
+                pending[key]=spec
+            specs=pending
+        finally:
+            state.close()
+    if workers is None and specs:
         # Auto mode limits each route worker to one plan encoder.
         job_ram = max(resources.estimated_job_ram(json.loads(Path(s["manifest"]).read_text(encoding="utf-8"))) for s in specs.values())
         resource_report = resources.calibrate(work, accelerator, max_workers, job_ram)
