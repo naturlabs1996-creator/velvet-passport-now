@@ -6,6 +6,7 @@ admission limits, not hard OS quotas. No cloud provisioning or paid API calls.
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict, dataclass
+from statistics import median
 import json
 import math
 import os
@@ -69,6 +70,7 @@ def inventory(work):
     return Resources(max(1,cpu),max(0,available),tuple(gpu),shutil.disk_usage(work).free//MIB)
 
 def capacity(r,mode,job_ram=1536,max_workers=8,reserve=768,disk_floor=2048):
+    if job_ram<=0 or not 1<=max_workers<=8:raise ValueError("Invalid worker budget")
     if r.disk_mib<disk_floor or r.ram_mib<reserve+job_ram:return 0
     cpu_limit=max(1,r.cpu//2)
     ram_limit=(r.ram_mib-reserve)//job_ram
@@ -95,7 +97,8 @@ def candidates(cap):
 def encode_fixture(mode,dest):
     enc=["-c:v","h264_nvenc","-preset","p4","-rc","vbr","-cq","23","-b:v","0"] if mode=="gpu" else ["-c:v","libx264","-preset","veryfast","-crf","24","-threads","2"]
     cmd=["ffmpeg","-v","error","-xerror","-y","-filter_threads","1","-f","lavfi","-i",
-         "testsrc2=s=1920x1080:r=25:d=1.2","-vf","format=yuv420p",*enc,"-t","1.2",str(dest)]
+         "testsrc2=s=1920x860:r=25:d=1.2","-f","lavfi","-i","anullsrc=r=48000:cl=stereo",
+         "-vf","pad=1920:1080:0:0,format=yuv420p,setsar=1",*enc,"-c:a","aac","-t","1.2",str(dest)]
     subprocess.run(cmd,check=True,capture_output=True,timeout=45)
     subprocess.run(["ffmpeg","-v","error","-xerror","-threads","1","-i",str(dest),"-f","null","-"],check=True,capture_output=True,timeout=30)
 
@@ -118,13 +121,22 @@ def choose(rows):
 
 def calibrate(work,mode="auto",max_workers=8,job_ram=1536,measure=trial,detect=inventory):
     initial=detect(work);rows=[]
+    # Same sample count for every CPU/GPU configuration; two measured repetitions.
     modes=("cpu","gpu") if mode=="auto" else (mode,)
     for m in modes:
         cap=capacity(initial,m,job_ram,max_workers)
         for n in candidates(cap):
-            if capacity(detect(work),m,job_ram,max_workers)<n:continue
+            if capacity(detect(work),m,job_ram,max_workers)<n:break
             try:
-                rows.append(measure(m,n,max(4,cap),work))
+                samples=[]
+                for _ in range(2):
+                    if capacity(detect(work),m,job_ram,max_workers)<n:
+                        raise RuntimeError("Resource headroom decreased during calibration")
+                    samples.append(measure(m,n,8,work))
+                durations=[x["seconds"] for x in samples]
+                elapsed=median(durations)
+                rows.append({"mode":m,"workers":n,"seconds":elapsed,
+                             "samples_seconds":durations,"jobs_per_second":8/max(elapsed,.001)})
             except (OSError,ValueError,RuntimeError,subprocess.SubprocessError) as exc:
                 rows.append({"mode":m,"workers":n,"error":str(exc)[-400:]})
                 # Do not try higher concurrency after failure in this mode.
@@ -138,6 +150,7 @@ def calibrate(work,mode="auto",max_workers=8,job_ram=1536,measure=trial,detect=i
 def adaptive_batches(specs,work,mode,target,job_ram,run_one,detect=inventory):
     """Recheck between waves. Never terminate/retry an active or failed job."""
     pending=list(specs);results=[];waves=[]
+    if not 1<=target<=8:raise ValueError("Invalid target")
     while pending:
         r=detect(work)
         cap=capacity(r,mode,job_ram,target)
