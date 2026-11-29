@@ -22,3 +22,6 @@ jobs:
       - run: python scripts/production/velvet_v3_ledger.py selftest
       - run: python scripts/production/velvet_v3_batch_test.py
       - run: python scripts/production/velvet_v3_performance_test.py
+
+      - run: python scripts/production/velvet_v3_resources_test.py
+      - run: python scripts/production/velvet_v3_resources.py --work /tmp/velvet-v3-calibration --accelerator cpu --max-workers 2
