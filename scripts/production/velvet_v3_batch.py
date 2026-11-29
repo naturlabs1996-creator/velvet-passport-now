@@ -15,6 +15,8 @@ from pathlib import Path
 
 from velvet_v3_ledger import Ledger, artifact, canonical, digest
 import velvet_unified_pipeline as v2
+import velvet_v3_resources as resources
+import fcntl
 
 HERE = Path(__file__).resolve().parent
 
@@ -42,7 +44,7 @@ def prepare(entry, accelerator="auto"):
     if report["issues"] or report["warnings"]:
         raise ValueError("Preflight: " + "; ".join(report["issues"] + report["warnings"]))
     files = {manifest, HERE / "velvet_unified_pipeline.py", HERE / "velvet_gabarit_maitre.py",
-             HERE / "velvet_v3_ledger.py", HERE / "velvet_v3_performance.py", Path(__file__).resolve()}
+             HERE / "velvet_v3_ledger.py", HERE / "velvet_v3_performance.py", HERE / "velvet_v3_resources.py", Path(__file__).resolve()}
     for _, shot in v2.entries(data):
         files.add(within(root, shot["source"]))
         audio = shot.get("audio", {})
@@ -105,7 +107,7 @@ def run_job(spec, db, work, plan_workers):
     finally:
         ledger.close()
 
-def run_batch(entries, work, db, workers, plan_workers, accelerator="auto"):
+def run_batch(entries, work, db, workers, plan_workers, accelerator="auto", max_workers=8):
     start = time.monotonic()
     results, specs = [], {}
     for entry in entries:
@@ -115,10 +117,27 @@ def run_batch(entries, work, db, workers, plan_workers, accelerator="auto"):
         except Exception as exc:
             results.append({"manifest": entry.get("manifest"), "language": entry.get("language"),
                             "status": "PREFLIGHT_BLOCKED", "reason": str(exc)})
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        futures = [pool.submit(run_job, s, db, work, plan_workers) for s in specs.values()]
-        for f in as_completed(futures):
-            results.append(f.result())
+    resource_report = None
+    if workers is None and specs:
+        # Auto mode limits each route worker to one plan encoder.
+        job_ram = max(resources.estimated_job_ram(json.loads(Path(s["manifest"]).read_text(encoding="utf-8"))) for s in specs.values())
+        resource_report = resources.calibrate(work, accelerator, max_workers, job_ram)
+        selected = resource_report["selected"]
+        if not selected:
+            results.extend({"route": s["route"], "language": s["language"],
+                            "status": "RESOURCE_BLOCKED", "reason": "No viable calibrated configuration"} for s in specs.values())
+        else:
+            # Accelerator is part of the immutable job fingerprint. No implicit retry.
+            configured = [dict(s, accelerator=selected["mode"]) for s in specs.values()]
+            batch_results, waves = resources.adaptive_batches(configured, work, selected["mode"],
+                selected["workers"], job_ram, lambda s: run_job(s, db, work, 1))
+            results.extend(batch_results)
+            resource_report["waves"] = waves
+    elif specs:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = [pool.submit(run_job, s, db, work, plan_workers) for s in specs.values()]
+            for f in as_completed(futures):
+                results.append(f.result())
     # Only count route pairs with distinct FR/EN entries and successful private QA.
     pairs = {}
     for r in results:
@@ -127,26 +146,38 @@ def run_batch(entries, work, db, workers, plan_workers, accelerator="auto"):
     return {"status": "PRIVATE_QA_BATCH_NOT_RELEASE",
             "elapsed_seconds": round(time.monotonic()-start, 3),
             "bilingual_private_qa_pairs": sum(x == {"fr", "en"} for x in pairs.values()),
+            "resource_governor": resource_report,
             "results": results}
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--batch", type=Path, required=True)
     p.add_argument("--work", type=Path, required=True)
-    p.add_argument("--workers", type=int, default=2)
+    p.add_argument("--workers", default="auto", help="auto (default) or explicit 1-8 for controlled tests")
+    p.add_argument("--max-workers", type=int, default=8, choices=range(1,9))
     p.add_argument("--plan-workers", type=int, default=1)
     p.add_argument("--accelerator", choices=["auto","cpu","gpu"], default="auto")
     a = p.parse_args()
-    if not 1 <= a.workers <= 8 or not 1 <= a.plan_workers <= 4:
+    try: workers = None if a.workers == "auto" else int(a.workers)
+    except ValueError: p.error("--workers must be auto or 1-8")
+    if (workers is not None and not 1 <= workers <= 8) or not 1 <= a.plan_workers <= 4:
         p.error("Resource limits: 1-8 jobs and 1-4 plan workers")
-    if a.workers*a.plan_workers > max(2, os.cpu_count() or 2):
-        p.error("Requested workers exceed detected CPU count")
+    if workers is None and a.plan_workers != 1:
+        p.error("Auto mode requires one plan worker per route")
     work = a.work.resolve()
     work.mkdir(parents=True, exist_ok=True)
     entries = json.loads(a.batch.read_text(encoding="utf-8"))["routes"]
     db = work/"production.sqlite"
     init = Ledger(db); init.close()
-    result = run_batch(entries, work, db, a.workers, a.plan_workers, a.accelerator)
+    # One local batch controller per persistent work directory.
+    with (work/".batch-controller.lock").open("a") as lock:
+        try: fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError: p.error("Another batch is active in this directory")
+        if workers is not None:
+            inventory=resources.inventory(work)
+            if workers*a.plan_workers > max(1,inventory.cpu):
+                p.error("Requested workers exceed detected CPU allocation")
+        result = run_batch(entries, work, db, workers, a.plan_workers, a.accelerator, a.max_workers)
     print(canonical(result))
     return 2 if any(r["status"] not in ("PRIVATE_QA_DONE", "REUSED") for r in result["results"]) else 0
 
