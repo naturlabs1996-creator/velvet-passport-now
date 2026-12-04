@@ -1,0 +1,73 @@
+name: Paris 05 Josephine English targeted voice repair
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: paris05-josephine-en-targeted-repair
+  cancel-in-progress: false
+jobs:
+  render-replacement-takes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install original pinned voice engine
+        run: |
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.6.0 torchaudio==2.6.0
+          python -m pip install "git+https://github.com/resemble-ai/chatterbox.git@5de7a54aa4e5e2baadb0182dde554908b48b85c2" soundfile numpy
+      - name: Fetch original p232 reference
+        run: |
+          mkdir -p /tmp/vp-josephine-repair takes
+          curl --fail --location --retry 2 -o /tmp/vp-josephine-repair/p232.wav "https://huggingface.co/kyutai/tts-voices/resolve/main/vctk/p232_023_enhanced.wav?download=true"
+      - name: Generate only repair candidates, never change source
+        run: |
+          python - <<'PY'
+          import hashlib, json, re, random
+          from pathlib import Path
+          import numpy as np
+          import torch, soundfile as sf
+          from chatterbox.mtl_tts import ChatterboxMultilingualTTS
+          src = Path("docs/pilots/paris-05-en-production-stop02.json")
+          original = json.loads(src.read_text(encoding="utf-8"))["segments"][0]["text"]
+          paragraphs = [p.strip() for p in re.split(r"\n\s*\n", original) if p.strip()]
+          targets = [(f"P{i+1:03}", p) for i,p in enumerate(paragraphs) if re.search(r"Joséphine|Rambouillet", p)]
+          assert targets and any("Rambouillet" in p for _,p in targets)
+          sequence = "It is examined. Valued. Sold. And carried away to another collection."
+          assert re.sub(r"\s+", " ", original).find(sequence) >= 0, "Source passage changed; review first"
+          targets.append(("AUCTION_0530", sequence))
+          model = ChatterboxMultilingualTTS.from_pretrained(device="cpu", t3_model="v3")
+          ref = Path("/tmp/vp-josephine-repair/p232.wav")
+          out = Path("takes")
+          report = {"status":"REPAIR_CANDIDATES_NOT_APPROVED","speaker":"p232","source_sha256":hashlib.sha256(src.read_bytes()).hexdigest(),"reference_sha256":hashlib.sha256(ref.read_bytes()).hexdigest(),"native_tempo":1.0,"commercial_voice_rights":"PENDING","takes":[]}
+          for label, canonical in targets:
+              variants=[("A",canonical)]
+              if re.search(r"Joséphine|Rambouillet",canonical):
+                  phonetic = canonical.replace("Joséphine","Zho-zeh-feen").replace("Rambouillet","Ram-boo-yay")
+                  variants.append(("B",phonetic))
+              else:
+                  variants.append(("B",canonical))
+              for v, spoken in variants:
+                  seed=232 if v=="A" else 5232
+                  random.seed(seed); np.random.seed(seed); torch.manual_seed(seed)
+                  audio=model.generate(spoken,language_id="en",audio_prompt_path=str(ref),exaggeration=0.72,cfg_weight=0.30,temperature=0.45 if v=="A" else 0.35).squeeze(0).detach().cpu().numpy()
+                  if audio.ndim!=1 or len(audio)==0 or not np.isfinite(audio).all(): raise RuntimeError("Invalid audio")
+                  peak=float(np.max(np.abs(audio)))
+                  if peak>0.999: audio=audio*(0.98/peak)
+                  name=f"{label}_{v}.flac"
+                  sf.write(out/name,audio,model.sr,format="FLAC",subtype="PCM_16")
+                  report["takes"].append({"file":name,"canonical_text":canonical,"tts_input":spoken,"duration_s":len(audio)/model.sr,"seed":seed,"peak_before_limit":peak,"sha256":hashlib.sha256((out/name).read_bytes()).hexdigest()})
+                  (out/"manifest.json").write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
+                  print(label,v,round(len(audio)/model.sr,2),flush=True)
+          assert len(report["takes"])==2*len(targets)
+          assert sum(f.stat().st_size for f in out.iterdir())<25*1024*1024, "Artifact size limit exceeded"
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: josephine-en-p232-repair-candidates
+          path: takes/
+          retention-days: 1
+          if-no-files-found: error
