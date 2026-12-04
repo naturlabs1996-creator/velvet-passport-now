@@ -9,7 +9,7 @@ concurrency:
 jobs:
   render-replacement-takes:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -34,26 +34,18 @@ jobs:
           src = Path("docs/pilots/paris-05-en-production-stop02.json")
           original = json.loads(src.read_text(encoding="utf-8"))["segments"][0]["text"]
           paragraphs = [p.strip() for p in re.split(r"\n\s*\n", original) if p.strip()]
-          targets = [(f"P{i+1:03}", p) for i,p in enumerate(paragraphs) if re.search(r"Joséphine|Rambouillet", p)]
-          assert targets and any("Rambouillet" in p for _,p in targets)
-          sequence = "It is examined. Valued. Sold. And carried away to another collection."
-          assert re.sub(r"\s+", " ", original).find(sequence) >= 0, "Source passage changed; review first"
-          targets.append(("AUCTION_0530", sequence))
+          targets = [(f"P{i+1:03}", p) for i,p in enumerate(paragraphs) if "Joséphine" in p]
+          assert len(targets) == 6, "Source changed; review required"
           model = ChatterboxMultilingualTTS.from_pretrained(device="cpu", t3_model="v3")
           ref = Path("/tmp/vp-josephine-repair/p232.wav")
           out = Path("takes")
           report = {"status":"REPAIR_CANDIDATES_NOT_APPROVED","speaker":"p232","source_sha256":hashlib.sha256(src.read_bytes()).hexdigest(),"reference_sha256":hashlib.sha256(ref.read_bytes()).hexdigest(),"native_tempo":1.0,"commercial_voice_rights":"PENDING","takes":[]}
           for label, canonical in targets:
-              variants=[("A",canonical)]
-              if re.search(r"Joséphine|Rambouillet",canonical):
-                  phonetic = canonical.replace("Joséphine","Zho-zeh-feen").replace("Rambouillet","Ram-boo-yay")
-                  variants.append(("B",phonetic))
-              else:
-                  variants.append(("B",canonical))
+              variants=[("C",canonical.replace("Joséphine","Jo-séphine"))]
               for v, spoken in variants:
-                  seed=232 if v=="A" else 5232
+                  seed=7232
                   random.seed(seed); np.random.seed(seed); torch.manual_seed(seed)
-                  audio=model.generate(spoken,language_id="en",audio_prompt_path=str(ref),exaggeration=0.72,cfg_weight=0.30,temperature=0.45 if v=="A" else 0.35).squeeze(0).detach().cpu().numpy()
+                  audio=model.generate(spoken,language_id="en",audio_prompt_path=str(ref),exaggeration=0.72,cfg_weight=0.30,temperature=0.35).squeeze(0).detach().cpu().numpy()
                   if audio.ndim!=1 or len(audio)==0 or not np.isfinite(audio).all(): raise RuntimeError("Invalid audio")
                   peak=float(np.max(np.abs(audio)))
                   if peak>0.999: audio=audio*(0.98/peak)
@@ -62,12 +54,12 @@ jobs:
                   report["takes"].append({"file":name,"canonical_text":canonical,"tts_input":spoken,"duration_s":len(audio)/model.sr,"seed":seed,"peak_before_limit":peak,"sha256":hashlib.sha256((out/name).read_bytes()).hexdigest()})
                   (out/"manifest.json").write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
                   print(label,v,round(len(audio)/model.sr,2),flush=True)
-          assert len(report["takes"])==2*len(targets)
+          assert len(report["takes"])==len(targets)
           assert sum(f.stat().st_size for f in out.iterdir())<25*1024*1024, "Artifact size limit exceeded"
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: josephine-en-p232-repair-candidates
+          name: josephine-en-p232-jo-sephine-C
           path: takes/
           retention-days: 1
           if-no-files-found: error
