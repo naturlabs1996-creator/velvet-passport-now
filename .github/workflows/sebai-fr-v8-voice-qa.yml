@@ -1,0 +1,75 @@
+name: Sebai V8 full FR narration QA
+on:
+  push:
+    branches: [qa/sebai-final-fr-20261208]
+    paths: ['.github/workflows/sebai-fr-v8-voice-qa.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        batch: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install approved Chatterbox CPU version
+        run: |
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.6.0 torchaudio==2.6.0
+          python -m pip install "git+https://github.com/resemble-ai/chatterbox.git@5de7a54aa4e5e2baadb0182dde554908b48b85c2" soundfile
+          mkdir -p references output
+          curl -fL --retry 3 -o references/developer-1.mp3 "https://huggingface.co/kyutai/tts-voices/resolve/main/unmute-prod-website/developer-1.mp3?download=true"
+      - name: Render numbered narration paragraphs
+        env:
+          BATCH: ${{ matrix.batch }}
+        run: |
+          python - <<'PY'
+          import hashlib, json, os, pathlib, re, torch, torchaudio
+          from chatterbox.mtl_tts import ChatterboxMultilingualTTS
+          src=pathlib.Path("docs/pilots/PARIS05-SEBAI-FR-V8-PRODUCTION-QA.txt")
+          raw=src.read_text()
+          body=raw.split("--- NOTES HORS NARRATION ---",1)[0]
+          sections=re.split(r"(?m)^(\d{2}) — [^\n]+\n",body)
+          assert len(sections)==27, "Expected 13 sections"
+          rows=[]
+          for n,block in zip(sections[1::2],sections[2::2]):
+              block=re.sub(r"(?m)^\[[^\n]*\]\s*$","",block)
+              paras=[p.strip().replace("\n"," ") for p in re.split(r"\n\s*\n",block) if p.strip()]
+              for pidx,paragraph in enumerate(paras,1):
+                  sentences=re.split(r"(?<=[.!?])\s+(?=[A-ZÀ-ÖØ-Þ])",paragraph)
+                  chunks=[]
+                  for sentence in sentences:
+                      if chunks and len(chunks[-1])+len(sentence)+1<=320:
+                          chunks[-1]+=" "+sentence
+                      else: chunks.append(sentence)
+                  for cidx,canonical in enumerate(chunks,1):
+                      rows.append((n,f"{n}_{pidx:02d}_{cidx:02d}",canonical))
+          batch=int(os.environ["BATCH"])
+          selected=[r for r in rows if (int(r[0])-1)%4==batch]
+          assert selected
+          model=ChatterboxMultilingualTTS.from_pretrained(device="cpu",t3_model="v3")
+          meta=[]
+          for n,key,canonical in selected:
+              spoken=canonical.replace("Guy Joly","Gui Joli").replace("F.L.N.","èf, èl, ène")
+              torch.manual_seed(173)
+              wav=model.generate(spoken,language_id="fr",exaggeration=0.72,cfg_weight=0.30,temperature=0.80,audio_prompt_path="references/developer-1.mp3").squeeze(0).cpu()
+              assert wav.numel() and torch.isfinite(wav).all()
+              torchaudio.save("output/"+key+".wav",wav.unsqueeze(0),model.sr)
+              meta.append(dict(id=key,section=n,text=canonical,spoken=spoken,seconds=round(len(wav)/model.sr,4),peak=float(wav.abs().max()),status="LISTENING_REQUIRED"))
+              pathlib.Path("output/manifest.json").write_text(json.dumps(dict(source_sha256=hashlib.sha256(src.read_bytes()).hexdigest(),expected=len(selected),rendered=len(meta),rows=meta),ensure_ascii=False,indent=2))
+          assert len(meta)==len(selected)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sebai-v8-fr-voice-qa-${{ matrix.batch }}
+          path: output/
+          retention-days: 7
+          if-no-files-found: warn
