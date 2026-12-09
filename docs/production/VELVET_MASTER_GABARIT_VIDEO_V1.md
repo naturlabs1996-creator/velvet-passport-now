@@ -86,3 +86,54 @@ Les **12 cadres de contrôle** ont été rendus à la taille maximale dans le mo
 - Le passage à la cadence industrielle est conditionné par la validation de ce banc d'essai et des barrières réutilisables. La qualité prime sur la cadence.
 
 **Règle anti-récidive : un défaut identifié dans Paris 05 ne doit pas être reproduit dans les autres parcours.** Cette section est la référence normative commune ; elle n'est ni un rapport de tests exécutés ni une certification des vidéos existantes.
+
+
+---
+
+## 7. Editorial Identity Protocol™ — LOCK du 9 décembre 2026
+
+**Décision de la direction : chaque STOP adopte une posture d'écriture documentaire spécialisée avant toute rédaction.** Règle universelle obligatoire pour les 66 parcours, toutes destinations, en français et en anglais. Le gabarit technique et les exigences des sections 1–6 demeurent intacts. La personnalité éditoriale varie selon le sujet ; l'identité visuelle et les normes techniques Velvet Passport restent communes.
+
+### 7.1 — Choix de la posture dominante
+
+| Genre | Posture du rédacteur | Construction narrative |
+|---|---|---|
+| Policier et judiciaire | Journaliste d'investigation | Faits, indices, pièces du dossier, témoignages, contradictions, révélations successives, questions ouvertes. |
+| Guerre | Correspondant de guerre et historien | Contexte militaire, enjeux, événements documentés, conséquences humaines et historiques. |
+| Biographique | Biographe | Personnalité, parcours, motivations documentées, relations, décisions, ruptures et héritage. |
+| Historique | Historien et journaliste historique | Contexte, chronologie, causes, rapports de force, conséquences et portée des événements. |
+| Artistique | Historien de l'art | Œuvres, création, techniques, influences, contexte et signification. |
+| Architectural et patrimonial | Spécialiste du patrimoine | Observation du lieu, construction, transformations, détails et usages. |
+| Scientifique | Journaliste scientifique | Question, découverte, méthode, preuves, résultats, limites et enjeux. |
+| Politique | Journaliste politique | Institutions, décisions, rapports de force, acteurs et conséquences documentées. |
+
+Liste extensible selon les sujets. Les genres peuvent être combinés ; désigner une posture dominante et, si utile, une posture secondaire, avec justification.
+
+### 7.2 — Fiche d'identité éditoriale obligatoire par STOP
+
+Avant écriture : consigner dans le MASTER éditorial du parcours le genre dominant et secondaire, la posture du rédacteur, l'angle, la question centrale, le vocabulaire spécialisé, la progression des informations, le rythme et la tension, les sources et preuves, le lien au lieu visité, l'identité musicale, les ambiances et effets, la logique visuelle, les critères de validation FR/EN et la version du texte. Chaque séquence doit contribuer à l'angle retenu. L'écriture doit être conçue pour être entendue, pas seulement lue.
+
+### 7.3 — Exigences rédactionnelles
+
+- Précision et densité informative : noms, dates, lieux, fonctions et circonstances documentées quand elles éclairent le sujet ; bannir banalités, répétitions, transitions creuses, formulations pseudo-juridiques (« nous ne devons pas », « nous ne pouvons pas ») et suspense artificiel de série B. Éviter les affirmations sensationnalistes ou non sourcées.
+- Faire progresser la curiosité du spectateur par la découverte des faits, la construction narrative et des questions pertinentes ; ne pas inventer de dialogues, pensées, motivations, scènes, preuves ou certitudes. Attribuer sobrement les témoignages et accusations à leurs sources et intégrer naturellement les incertitudes importantes. Respecter les victimes et les personnes citées.
+- Chaque visuel doit informer, situer ou éclairer la narration. Aucun remplissage. Les reconstitutions typographiques doivent porter une mention lisible indiquant leur nature, avec source et date, sans se faire passer pour un fac-similé original. Ne pas inventer les éléments de publication.
+- Concevoir la bande sonore en fonction du genre et de chaque séquence : courbe de tension, musique adaptée, effets et ambiances motivés par le récit, pauses utiles, transitions progressives. Dans Sebaï, accompagner les explosions documentées par des effets sonores identifiés comme reconstitutions, distincts de la voix, avec acoustique cohérente ; intensifier la musique selon la progression, sans masquer la narration. Respecter §6.3 et préserver les sons d'archives.
+
+### 7.4 — Application immédiate : Paris 05
+
+| STOP | Posture dominante et complémentaire |
+|---|---|
+| Ernest Appert | Historique et photographique |
+| Laïd Sebaï–Henri Curiel | Investigation policière et judiciaire |
+| Joséphine de Beauharnais | Biographique et artistique |
+| Libération de Paris | Correspondant de guerre et historien |
+| Beaufort–Nemours | Investigation historique et biographique |
+
+Sebaï : la révision éditoriale V5 est à poursuivre avant verrouillage définitif de la nouvelle narration ; conserver les séquences, sources et décisions déjà approuvées sauf corrections éditoriales explicitement nécessaires et approuvées. Contrôler l'intégration sonore, les sous-titres et les raccords après toute modification.
+
+### 7.5 — Barrière éditoriale et anti-récidive
+
+Avant le LOCK ÉDITORIAL (§2) : présence et validation de la fiche d'identité, contrôle du texte intégral selon sa posture, lecture à voix haute, vérification factuelle et des attributions, cohérence texte–image–son. Refuser le verrouillage éditorial si la posture est absente, si des passages restent génériques ou si des affirmations essentielles ne sont pas étayées. Vérifier la version anglaise avec la même exigence de genre et de fidélité, sans traduction mécanique du rythme français. Après rendu : contrôle humain de la qualité narrative et de la conception sonore, conformément aux barrières §6.4.
+
+**Statut : norme éditoriale approuvée, obligatoire immédiatement.** La mise en œuvre dans les manifestes et les contrôles logiciels reste à effectuer et à tester ; l'inscription au MASTER ne constitue ni une certification des STOP existants ni une preuve d'automatisation.
