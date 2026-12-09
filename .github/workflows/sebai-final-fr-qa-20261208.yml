@@ -1,0 +1,57 @@
+name: Sebai FR final investigation voice QA
+on:
+  push:
+    branches: [qa/sebai-final-fr-20261208]
+    paths: ['.github/workflows/sebai-final-fr-qa-20261208.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  voice:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install previously used pinned CPU engine
+        run: |
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.6.0 torchaudio==2.6.0
+          python -m pip install "git+https://github.com/resemble-ai/chatterbox.git@5de7a54aa4e5e2baadb0182dde554908b48b85c2" soundfile
+          mkdir -p references output
+          curl -fL --retry 2 -o references/developer-1.mp3 "https://huggingface.co/kyutai/tts-voices/resolve/main/unmute-prod-website/developer-1.mp3?download=true"
+      - name: Render separate French narration takes
+        run: |
+          python - <<'PY'
+          import json, pathlib, torch, torchaudio
+          from chatterbox.mtl_tts import ChatterboxMultilingualTTS
+          rows = [
+            ("FLN_A","Militant communiste puis internationaliste, il a aidé les réseaux de soutien au FLN","Militant communiste puis internationaliste, il a aidé les réseaux de soutien au èf, èl, ène"),
+            ("FLN_B","Militant communiste puis internationaliste, il a aidé les réseaux de soutien au FLN","Militant communiste puis internationaliste, il a aidé les réseaux de soutien au F. L. N."),
+            ("01","Cinq mois séparent les assassinats de Laïd Sebaï et d'Henri Curiel. Deux crimes revendiqués sous le même nom : Delta. Mais le 12 mai 1978, une révélation publiée dans Le Monde donne une nouvelle dimension à l'enquête. L'expertise balistique établit un lien matériel entre les deux assassinats. Dès lors, l'hypothèse d'un réseau commun prend toute sa force.",None),
+            ("02","Le juge d'instruction Guy Joly se heurte à une difficulté majeure : l'accès aux informations détenues par les autorités françaises. En 1981, ses investigations l'amènent à rechercher des documents concernant les accusations portées contre Henri Curiel. L'enquête se confronte désormais au secret de l'État.","Le juge d'instruction Gui Joli se heurte à une difficulté majeure : l'accès aux informations détenues par les autorités françaises. En 1981, ses investigations l'amènent à rechercher des documents concernant les accusations portées contre Henri Curiel. L'enquête se confronte désormais au secret de l'État."),
+            ("03","En 2006, près de trente ans après les événements, un ancien commissaire de police apporte de nouveaux éléments. Dans son ouvrage L'Indic et le Commissaire, Lucien Aimé-Blanc expose plusieurs indices qui, selon lui, désignent Jean-Pierre Maïone-Libaude. Une nouvelle piste se dessine.",None),
+            ("04","En 2015, un témoignage posthume relance l'affaire. René Resciniti de Says, décédé trois ans auparavant, affirme avoir participé à l'assassinat d'Henri Curiel. Mais ses déclarations vont beaucoup plus loin. Il désigne également celui qui, selon lui, aurait donné l'ordre.",None),
+            ("05","Cet homme se nomme Pierre Debizet. Il dirige alors le Service d'action civique, plus connu sous le nom de SAC. Les déclarations de Resciniti de Says ouvrent une nouvelle piste dans une affaire qui semblait pourtant condamnée à rester sans réponse. En janvier 2018, la justice française rouvre l'enquête.",None),
+            ("06","En octobre 2020, les investigations conduisent les enquêteurs à Marc Ducarre, ancien inspecteur de la Direction de la surveillance du territoire, la DST. Il est placé en garde à vue, puis remis en liberté sans poursuite à l'issue de cette mesure. L'enquête se poursuit et la question des archives du renseignement prend une importance grandissante.",None),
+            ("07","Le 6 février 2025, la magistrate Emmanuelle Ducos, chargée de l'instruction au pôle national des crimes non élucidés de Nanterre, demande la déclassification de documents relatifs à l'assassinat d'Henri Curiel. Le 4 février 2026, un avis favorable est publié au Journal officiel. Quarante-huit ans après les événements, la justice poursuit ses recherches.",None),
+            ("08","Mais revenons à Laïd Sebaï. L'hypothèse d'une erreur sur la personne, évoquée dès les premiers jours de l'enquête, donne à cette affaire une dimension particulièrement tragique. Abdelkrim Ghraieb poursuivra une carrière diplomatique internationale. Laïd Sebaï, lui, ne rentrera jamais auprès de sa famille. Sept enfants ont perdu leur père.",None),
+            ("09","Deux hommes assassinés. Deux familles qui attendent toujours des réponses. Des revendications, des témoignages, un lien balistique établi et des archives longtemps protégées par le secret. Près d'un demi-siècle plus tard, cette affaire appartient encore au présent. La dernière page de cette histoire reste à écrire.",None),
+            ("10","Nous quittons maintenant les années soixante-dix. Quelques pas plus loin, une autre histoire nous attend, parmi les extraordinaires collections de Joséphine de Beauharnais.",None)
+          ]
+          model=ChatterboxMultilingualTTS.from_pretrained(device="cpu",t3_model="v3")
+          meta=[]
+          for i, canonical, candidate in rows:
+              torch.manual_seed(173)
+              wav=model.generate(candidate or canonical,language_id="fr",exaggeration=0.72,cfg_weight=0.30,temperature=0.80,audio_prompt_path="references/developer-1.mp3").squeeze(0).cpu()
+              torchaudio.save("output/"+i+".wav",wav.unsqueeze(0),model.sr)
+              meta.append(dict(id=i,text=canonical,spoken_candidate=candidate or canonical,seconds=len(wav)/model.sr,status="LISTENING_REQUIRED"))
+              pathlib.Path("output/manifest.json").write_text(json.dumps(meta,ensure_ascii=False,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sebai-fr-final-voice-qa
+          path: output/
+          retention-days: 1
+          if-no-files-found: warn
