@@ -41,15 +41,18 @@ jobs:
       - name: Verify audio files and report measured duration
         run: |
           python - <<'PY'
-          import json, hashlib, wave
+          import json, hashlib
+          import soundfile as sf
+          import numpy as np
           from pathlib import Path
           p = Path('output')
           rows = []
           for s in ('D7-01','D7-02','D7-03','D7-04','D7-RACCORD'):
               f = p / (s + '-FR-NATIVE-100.wav')
-              with wave.open(str(f), 'rb') as w:
-                  n, sr = w.getnframes(), w.getframerate()
-                  assert n > 0 and sr > 0
+              samples, sr = sf.read(str(f), dtype='float32', always_2d=True)
+              n = len(samples)
+              assert n > 0 and sr > 0 and np.isfinite(samples).all()
+              assert 0 < float(np.max(np.abs(samples))) <= 1.0
               qa = json.loads((p / (s + '-QA.json')).read_text())
               assert qa['native_tempo'] == 1.0 and qa['editorial_text_modified'] is False
               rows.append({'id':s,'file':f.name,'duration_seconds':n/sr,'sample_rate':sr,'sha256':hashlib.sha256(f.read_bytes()).hexdigest(),'peak':qa['peak']})
@@ -57,6 +60,7 @@ jobs:
           print(json.dumps(rows,indent=2))
           PY
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: paris05-28d7-fr-voice-qa
           path: output/*
