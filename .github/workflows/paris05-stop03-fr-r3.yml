@@ -1,0 +1,66 @@
+name: Paris05 STOP03 FR - deux narrations Chatterbox R3
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: paris05-stop03-fr-r3
+  cancel-in-progress: false
+jobs:
+  voice:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: production/paris05-28d7-fr-20261215
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install existing pinned Chatterbox engine
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.6.0 torchaudio==2.6.0
+          python -m pip install "git+https://github.com/resemble-ai/chatterbox.git@5de7a54aa4e5e2baadb0182dde554908b48b85c2" soundfile
+      - name: Prepare transitions manifest and existing narrator reference
+        run: |
+          mkdir -p references output
+          curl -fL --retry 2 -o references/developer-1.mp3 "https://huggingface.co/kyutai/tts-voices/resolve/main/unmute-prod-website/developer-1.mp3?download=true"
+          test -s references/developer-1.mp3
+          cat > transitions.json <<'JSON'
+          {"segments":[{"id":"AIR-ALGERIE","title":"Air Algérie","text":"À quelques pas de la rue Louis-le-Grand, une autre adresse nous ramène aux événements de décembre 1977.\n\nAu numéro 20 de la rue des Pyramides se trouvait alors une agence de la compagnie Air Algérie.\n\nCette agence avait également été la cible d'un attentat à la bombe, peu avant l'assassinat de Laïd Sebaï.\n\nL'ambassadeur d'Algérie en France, Mohammed Bedjaoui, avait pourtant demandé à plusieurs reprises aux autorités françaises de renforcer la protection des établissements algériens.\n\nSes inquiétudes allaient malheureusement se révéler fondées."},{"id":"ONAT","title":"L'Office national algérien du tourisme","text":"Au numéro 28 de l'avenue de l'Opéra se trouvait l'Office national algérien du tourisme, également appelé ONAT.\n\nDès août 1974, ses locaux sont la cible d'un attentat. En février 1976, de nouvelles attaques frappent cette même représentation.\n\nÀ la fin de novembre 1977, l'Office est de nouveau mentionné parmi les établissements algériens visés.\n\nDes bombes explosent, témoignant du climat de violence qui frappe les établissements algériens, quinze ans après l'indépendance de l'Algérie.\n\nDerrière les élégantes façades de ce quartier parisien se dissimule ainsi une page largement oubliée de l'histoire franco-algérienne."}]}
+          JSON
+      - name: Render only two transitions with existing renderer
+        run: |
+          set -euo pipefail
+          for segment in AIR-ALGERIE ONAT; do
+            python scripts/audio/render_paris05_fr_v4_native.py transitions.json output --segment-id "$segment" --reference references/developer-1.mp3 --pause-ms 420
+          done
+      - name: Verify audio files and report measured duration
+        run: |
+          python - <<'PY'
+          import json, hashlib
+          import soundfile as sf
+          import numpy as np
+          from pathlib import Path
+          p = Path('output')
+          rows = []
+          for s in ('AIR-ALGERIE','ONAT'):
+              f = p / (s + '-FR-NATIVE-100.wav')
+              samples, sr = sf.read(str(f), dtype='float32', always_2d=True)
+              n = len(samples)
+              assert n > 0 and sr > 0 and np.isfinite(samples).all()
+              assert 0 < float(np.max(np.abs(samples))) <= 1.0
+              qa = json.loads((p / (s + '-QA.json')).read_text())
+              assert qa['native_tempo'] == 1.0 and qa['editorial_text_modified'] is False
+              rows.append({'id':s,'file':f.name,'duration_seconds':n/sr,'sample_rate':sr,'sha256':hashlib.sha256(f.read_bytes()).hexdigest(),'peak':qa['peak']})
+          (p/'transitions-measured-audio.json').write_text(json.dumps(rows,ensure_ascii=False,indent=2))
+          print(json.dumps(rows,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: paris05-stop03-fr-r3
+          path: output/*
+          retention-days: 7
+          if-no-files-found: error
