@@ -1,0 +1,32 @@
+name: Paris05 STOP03 - Recover existing assets
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  recover:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Recover relevant unexpired archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p recovered
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq '.artifacts[] | select(.expired == false) | select(.name | test("paris05.*(stop03|r74|r78|28d7|editorial|metallic)"; "i")) | [.id,.name] | @tsv' > recovered/archives.tsv
+          while IFS=$'\t' read -r id name; do
+            [ -n "$id" ] || continue
+            mkdir -p "recovered/$id"
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "/tmp/$id.zip"
+            unzip -q "/tmp/$id.zip" -d "recovered/$id"
+            rm "/tmp/$id.zip"
+          done < recovered/archives.tsv
+          find recovered -type f ! -name inventory.sha256 -print0 | sort -z | xargs -0 -r sha256sum > recovered/inventory.sha256
+          find recovered -type f | sort > recovered/files.txt
+          cat recovered/files.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: paris05-stop03-recovered-assets
+          path: recovered/
+          retention-days: 7
